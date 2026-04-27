@@ -42,11 +42,16 @@ public:
     int portNum;
 	  void startUp(WorldOptions options, CFStringRef pluginsPath,  CFStringRef synthdefsPath, int preferredPort);
 	  void makeSynth();
+	  void replaceSynth(CFStringRef name, int inBus, int outBus);
+	  void replaceSynthWithSynthDef(CFStringRef name, CFStringRef path, int inBus, int outBus);
+	  void freeSynth();
+	  void loadSynthDefFile(CFStringRef path);
 	  void sendParamChangeMessage(CFStringRef name, float value);
 	  void sendNote(int64 oscTime, int note, int velocity);
     void sendTick(int64 oscTime, int bus);
     void quit();
     void run(const AudioBufferList* in, AudioBufferList* out, UInt32 inFramesToProcess,  AudioTimeStamp inTimeStamp, Float64 sampleRate,int64 oscTime);
+    World* worldHandle() const { return world; }
 
 private:
     World* world;

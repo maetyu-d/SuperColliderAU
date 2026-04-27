@@ -23,14 +23,6 @@ if (NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE "RelWithDebInfo")
 endif()
 
-set(PLUGINS_DIR ${SC_DIR}/build/server/plugins/${CMAKE_BUILD_TYPE}/)
-
-if (NOT EXISTS ${PLUGINS_DIR})
-	message(SEND_ERROR "Pluigns directory not found: ${PLUGINS_DIR}")
-endif()
-
-file(GLOB PLUGINS ${SC_DIR}/build/server/plugins/${CMAKE_BUILD_TYPE}/*.scx)
-
 set(CMAKE_MODULE_PATH ${SC_DIR}/cmake_modules)
 include (${SC_DIR}/cmake_modules/FinalFile.cmake)
 include (${SC_DIR}/cmake_modules/FindPthreads.cmake)
@@ -108,6 +100,8 @@ include_directories(
 	${SC_DIR}/server/scsynth/
 	)
 
+add_subdirectory(${SC_DIR}/server/plugins ${CMAKE_BINARY_DIR}/server/plugins)
+
 add_definitions("-DSC_AUDIO_API=SC_AUDIO_API_AUDIOUNITS" ${AUDIOUNITS_DEFINITIONS})
 add_definitions("-DSC_DARWIN")
 add_definitions("-D__ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES=0")
@@ -174,11 +168,11 @@ set(scau_sources
 	${CMAKE_CURRENT_SOURCE_DIR}/Source/SuperColliderAU.r
 	${CMAKE_CURRENT_SOURCE_DIR}/Resources/Info.plist
 	${CMAKE_CURRENT_SOURCE_DIR}/Resources/English.lproj/InfoPlist.strings
+	${CMAKE_CURRENT_SOURCE_DIR}/Resources/pluginSpec.plist
 	${CMAKE_CURRENT_SOURCE_DIR}/Resources/serverConfig.plist
 	${CMAKE_CURRENT_SOURCE_DIR}/Resources/SuperColliderAU.rsrc
 	${boost_system_sources}
 	${boost_filesystem_sources}
-	${PLUGINS}
 	)
 
 if(APPLE)
@@ -230,13 +224,10 @@ set_source_files_properties(
 	PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/English.lproj")
 
 set_source_files_properties(
+	${CMAKE_CURRENT_SOURCE_DIR}/Resources/pluginSpec.plist
 	${CMAKE_CURRENT_SOURCE_DIR}/Resources/serverConfig.plist
 	${CMAKE_CURRENT_SOURCE_DIR}/Resources/SuperColliderAU.rsrc
 	PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
-
-set_source_files_properties(
-	${PLUGINS}
-	PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/plugins")
 
 set_source_files_properties(
 	${CMAKE_CURRENT_SOURCE_DIR}/Resources/synthdefs/.
@@ -259,3 +250,10 @@ else()
 endif()
 
 target_link_libraries(${scau_bundle} ${PTHREADS_LIBRARY})
+
+foreach(plugin_target ${plugins})
+	add_dependencies(${scau_bundle} ${plugin_target})
+	add_custom_command(TARGET ${scau_bundle} POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${scau_bundle}>/Resources/plugins"
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${plugin_target}>" "$<TARGET_BUNDLE_CONTENT_DIR:${scau_bundle}>/Resources/plugins/")
+endforeach()

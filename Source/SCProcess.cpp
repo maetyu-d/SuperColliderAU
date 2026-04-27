@@ -60,11 +60,16 @@ void SCProcess::startUp(WorldOptions options, CFStringRef pluginsPath,  CFString
     char stringBuffer[PATH_MAX] ;
 	  OSCMessages messages;
     std::string bindTo("0.0.0.0");
+    const char* synthdefOverride = getenv("SCARDOUR_SUPERCOLLIDER_SYNTHDEF_PATH");
 
     CFStringGetCString(pluginsPath, stringBuffer, sizeof(stringBuffer), kCFStringEncodingUTF8);
     setenv("SC_PLUGIN_PATH", stringBuffer, 1);
-    CFStringGetCString(synthdefsPath, stringBuffer, sizeof(stringBuffer), kCFStringEncodingUTF8);
-    setenv("SC_SYNTHDEF_PATH", stringBuffer, 1);
+    if (synthdefOverride && synthdefOverride[0] != '\0') {
+        setenv("SC_SYNTHDEF_PATH", synthdefOverride, 1);
+    } else {
+        CFStringGetCString(synthdefsPath, stringBuffer, sizeof(stringBuffer), kCFStringEncodingUTF8);
+        setenv("SC_SYNTHDEF_PATH", stringBuffer, 1);
+    }
     this->portNum = findNextFreeUdpPort(preferredPort);
     world = World_New(&options);
     //world->mDumpOSC=2;
@@ -83,8 +88,69 @@ void SCProcess::makeSynth(){
         OSCMessages messages;
         small_scpacket packet;
         size_t messageSize =  messages.createSynthMessage(&packet, synthName);
-        World_SendPacket(world,messageSize,  (char*)packet.buf, null_reply_func);
+        World_SendPacket(world,messageSize,  packet.data(), null_reply_func);
     }
+}
+
+void SCProcess::replaceSynth(CFStringRef name, int inBus, int outBus){
+    if (!world || !world->mRunning) {
+        return;
+    }
+
+    synthName = name;
+    OSCMessages messages;
+    small_scpacket packet;
+
+    size_t freeSize = messages.freeNodeMessage(&packet);
+    World_SendPacket(world, freeSize, packet.data(), null_reply_func);
+
+    if (!name || CFStringGetLength(name) == 0) {
+        return;
+    }
+
+    size_t messageSize = messages.createEffectSynthMessage(&packet, name, inBus, outBus);
+    World_SendPacket(world, messageSize, packet.data(), null_reply_func);
+}
+
+void SCProcess::replaceSynthWithSynthDef(CFStringRef name, CFStringRef path, int inBus, int outBus){
+    if (!world || !world->mRunning) {
+        return;
+    }
+
+    synthName = name;
+    OSCMessages messages;
+    small_scpacket packet;
+
+    size_t freeSize = messages.freeNodeMessage(&packet);
+    World_SendPacket(world, freeSize, packet.data(), null_reply_func);
+
+    if (!name || CFStringGetLength(name) == 0) {
+        return;
+    }
+
+    if (path && CFStringGetLength(path) > 0) {
+        size_t loadAndCreateSize = messages.loadSynthDefAndCreateEffectMessage(&packet, path, name, inBus, outBus);
+        World_SendPacket(world, loadAndCreateSize, packet.data(), null_reply_func);
+        return;
+    }
+
+    size_t messageSize = messages.createEffectSynthMessage(&packet, name, inBus, outBus);
+    World_SendPacket(world, messageSize, packet.data(), null_reply_func);
+}
+
+void SCProcess::freeSynth(){
+    replaceSynth(nullptr, 0, 0);
+}
+
+void SCProcess::loadSynthDefFile(CFStringRef path){
+    if (!world || !world->mRunning || !path || CFStringGetLength(path) == 0) {
+        return;
+    }
+
+    OSCMessages messages;
+    small_scpacket packet;
+    size_t messageSize = messages.loadSynthDefMessage(&packet, path);
+    World_SendPacket(world, messageSize, packet.data(), null_reply_func);
 }
 
 void SCProcess::sendParamChangeMessage(CFStringRef name, float value){
@@ -92,21 +158,21 @@ void SCProcess::sendParamChangeMessage(CFStringRef name, float value){
     if(synthName){
         small_scpacket packet;
         size_t messageSize = messages.parameterMessage(&packet, name,value);
-        World_SendPacket(world, messageSize, (char*)packet.buf, null_reply_func);
+        World_SendPacket(world, messageSize, packet.data(), null_reply_func);
     }
 }
 
 void SCProcess::sendTick(int64 oscTime, int bus){
     OSCMessages messages;
     small_scpacket packet = messages.sendTickMessage(oscTime, bus);
-    World_SendPacket(world, 40, (char*)packet.buf, null_reply_func);
+    World_SendPacket(world, packet.size(), packet.data(), null_reply_func);
 
 }
 
 void SCProcess::sendNote(int64 oscTime, int note, int velocity){
     OSCMessages messages;
     small_scpacket packet = messages.noteMessage(oscTime, note, velocity);
-    World_SendPacket(world, 92, (char*)packet.buf, null_reply_func);
+    World_SendPacket(world, packet.size(), packet.data(), null_reply_func);
 }
 
 

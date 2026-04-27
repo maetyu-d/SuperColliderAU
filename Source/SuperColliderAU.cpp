@@ -18,6 +18,12 @@
 
 #include "SuperColliderAU.h"
 
+#include <chrono>
+#include <cmath>
+
+#include "SC_Str4.h"
+#include "SC_SynthDef.h"
+
 
 
 AUDIOCOMPONENT_ENTRY(AUMIDIEffectFactory, SuperColliderAU)
@@ -35,7 +41,10 @@ SuperColliderAU::SuperColliderAU(AudioUnit component)
     this->lastBeatSent = 0;
     this->lastTickSent = -1;
     this->ticksPerBeat = 0;
-	  this->doNoteOn = false;
+    this->doNoteOn = false;
+    this->activeSynthName = nullptr;
+    this->activeSynthDefPath = nullptr;
+    this->pendingSynthInstantiateChecks = 0;
 }
 
 
@@ -48,6 +57,32 @@ SuperColliderAU::~SuperColliderAU () {
 	  if(messages!=nullptr)delete messages;
 	  if(resources!=nullptr) delete resources;
     if (this->haveSpecs) delete state;
+    if (activeSynthName) {
+        CFRelease(activeSynthName);
+        activeSynthName = nullptr;
+    }
+    if (activeSynthDefPath) {
+        CFRelease(activeSynthDefPath);
+        activeSynthDefPath = nullptr;
+    }
+}
+
+int SuperColliderAU::currentInputChannelCount()
+{
+    try {
+        return std::max<int>(1, GetInput(0)->GetStreamFormat().mChannelsPerFrame);
+    } catch (...) {
+        return std::max<int>(1, GetNumberOfChannels());
+    }
+}
+
+int SuperColliderAU::currentOutputChannelCount()
+{
+    try {
+        return std::max<int>(1, GetOutput(0)->GetStreamFormat().mChannelsPerFrame);
+    } catch (...) {
+        return std::max<int>(1, GetNumberOfChannels());
+    }
 }
 
 
@@ -116,6 +151,16 @@ ComponentResult		SuperColliderAU::GetPropertyInfo (AudioUnitPropertyID	inID,
         Boolean &		outWritable)
 {
     //scprintf("SuperColliderAU: GetPropertyInfo\n");
+    if (inID == kSuperColliderSynthDefNameProperty && inScope == kAudioUnitScope_Global) {
+        outDataSize = sizeof(CFStringRef);
+        outWritable = true;
+        return noErr;
+    }
+    if (inID == kSuperColliderSynthDefPathProperty && inScope == kAudioUnitScope_Global) {
+        outDataSize = sizeof(CFStringRef);
+        outWritable = true;
+        return noErr;
+    }
     return AUMIDIEffectBase::GetPropertyInfo (inID, inScope, inElement, outDataSize, outWritable);
 }
 
@@ -128,7 +173,45 @@ ComponentResult		SuperColliderAU::GetProperty(	AudioUnitPropertyID inID,
         void *			outData )
 {
     //scprintf("SuperColliderAU: GetProperty\n");
+    if (inID == kSuperColliderSynthDefNameProperty && inScope == kAudioUnitScope_Global) {
+        CFStringRef* result = static_cast<CFStringRef*> (outData);
+        *result = activeSynthName ? (CFStringRef)CFRetain(activeSynthName) : nullptr;
+        return noErr;
+    }
+    if (inID == kSuperColliderSynthDefPathProperty && inScope == kAudioUnitScope_Global) {
+        CFStringRef* result = static_cast<CFStringRef*> (outData);
+        *result = activeSynthDefPath ? (CFStringRef)CFRetain(activeSynthDefPath) : nullptr;
+        return noErr;
+    }
     return AUMIDIEffectBase::GetProperty (inID, inScope, inElement, outData);
+}
+
+ComponentResult SuperColliderAU::SetProperty(AudioUnitPropertyID inID,
+        AudioUnitScope inScope,
+        AudioUnitElement inElement,
+        const void* inData,
+        UInt32 inDataSize)
+{
+    if (inID == kSuperColliderSynthDefNameProperty && inScope == kAudioUnitScope_Global) {
+        if (inDataSize != sizeof(CFStringRef) || inData == nullptr) {
+            return kAudioUnitErr_InvalidPropertyValue;
+        }
+
+        CFStringRef const* namePtr = static_cast<CFStringRef const*> (inData);
+        applySynthDef(*namePtr);
+        return noErr;
+    }
+    if (inID == kSuperColliderSynthDefPathProperty && inScope == kAudioUnitScope_Global) {
+        if (inDataSize != sizeof(CFStringRef) || inData == nullptr) {
+            return kAudioUnitErr_InvalidPropertyValue;
+        }
+
+        CFStringRef const* pathPtr = static_cast<CFStringRef const*> (inData);
+        loadSynthDefFile(*pathPtr);
+        return noErr;
+    }
+
+    return AUMIDIEffectBase::SetProperty(inID, inScope, inElement, inData, inDataSize);
 }
 
 
@@ -144,8 +227,8 @@ ComponentResult SuperColliderAU::Initialize()
 	  options.mMaxWireBufs = kDefaultNumWireBufs;
     options.mRealTimeMemorySize = kDefaultRtMemorySize;
     options.mNumBuffers = 8192;
-    options.mNumInputBusChannels = GetNumberOfChannels();
-    options.mNumOutputBusChannels = GetNumberOfChannels();
+    options.mNumInputBusChannels = currentInputChannelCount();
+    options.mNumOutputBusChannels = currentOutputChannelCount();
 
     CFStringRef pluginsPath = resources->getResourcePath(resources->SC_PLUGIN_PATH);
     CFStringRef synthdefsPath = resources->getResourcePath(resources->SC_SYNTHDEF_PATH);
@@ -181,11 +264,19 @@ ComponentResult SuperColliderAU::Initialize()
 
 	   syncOSCOffsetWithTimeOfDay();
      superCollider->startUp(options, pluginsPath, synthdefsPath, udpPortNum);
+     bool const havePendingCustomSynthDef = activeSynthDefPath && CFStringGetLength(activeSynthDefPath) > 0;
+     bool const havePendingCustomSynth = activeSynthName && CFStringGetLength(activeSynthName) > 0;
+
      if (plugSpec) {
         this->haveSpecs = true;
         specs = new ControlSpecs(plugSpec);
         superCollider->synthName = specs->synthName;
-        superCollider->makeSynth();
+        if (!havePendingCustomSynth) {
+            superCollider->makeSynth();
+        }
+        if (specs->synthName && !havePendingCustomSynth) {
+            activeSynthName = CFStringCreateCopy(kCFAllocatorDefault, specs->synthName);
+        }
         Globals()->UseIndexedParameters(specs->numberOfParameters+1);
         state = new float[specs->numberOfParameters];
         initState();
@@ -193,6 +284,17 @@ ComponentResult SuperColliderAU::Initialize()
       else {
         this->haveSpecs = false;
         Globals()->UseIndexedParameters(1);
+      }
+
+      if (havePendingCustomSynthDef) {
+          superCollider->loadSynthDefFile(activeSynthDefPath);
+      }
+      if (havePendingCustomSynth || (activeSynthName && CFStringGetLength(activeSynthName) == 0)) {
+          if (havePendingCustomSynthDef && havePendingCustomSynth) {
+              superCollider->replaceSynthWithSynthDef(activeSynthName, activeSynthDefPath, currentOutputChannelCount(), 0);
+          } else {
+              superCollider->replaceSynth(activeSynthName, currentOutputChannelCount(), 0);
+          }
       }
 
       SetParameter(0, superCollider->portNum);
@@ -216,6 +318,47 @@ ComponentResult SuperColliderAU::Initialize()
       if(serverConfig) CFRelease(serverConfig);
 
       return noErr;
+}
+
+void SuperColliderAU::applySynthDef(CFStringRef name)
+{
+    if (activeSynthName) {
+        CFRelease(activeSynthName);
+        activeSynthName = nullptr;
+    }
+
+    if (name && CFStringGetLength(name) > 0) {
+        activeSynthName = CFStringCreateCopy(kCFAllocatorDefault, name);
+    }
+
+    if (!superCollider) {
+        return;
+    }
+
+    int inputBus = currentOutputChannelCount();
+    int outputBus = 0;
+    pendingSynthInstantiateChecks = 128;
+    if (activeSynthDefPath && CFStringGetLength(activeSynthDefPath) > 0) {
+        superCollider->replaceSynthWithSynthDef(activeSynthName, activeSynthDefPath, inputBus, outputBus);
+    } else {
+        superCollider->replaceSynth(activeSynthName, inputBus, outputBus);
+    }
+}
+
+void SuperColliderAU::loadSynthDefFile(CFStringRef path)
+{
+    if (activeSynthDefPath) {
+        CFRelease(activeSynthDefPath);
+        activeSynthDefPath = nullptr;
+    }
+
+    if (path && CFStringGetLength(path) > 0) {
+        activeSynthDefPath = CFStringCreateCopy(kCFAllocatorDefault, path);
+    }
+
+    if (superCollider && activeSynthDefPath) {
+        superCollider->loadSynthDefFile(activeSynthDefPath);
+    }
 }
 
 
@@ -275,6 +418,26 @@ ComponentResult SuperColliderAU::Render(    AudioUnitRenderActionFlags &ioAction
       {
         const AudioBufferList & inBuffer = theInput->GetBufferList();
         AudioBufferList & outBuffer  = theOutput->GetBufferList();
+        if (pendingSynthInstantiateChecks > 0 && superCollider && activeSynthName && CFStringGetLength(activeSynthName) > 0) {
+            Graph* activeGraph = World_GetGraph(superCollider->worldHandle(), kDefaultNodeId);
+            if (activeGraph) {
+                pendingSynthInstantiateChecks = 0;
+            } else {
+                int32 defname[kSCNodeDefNameLen];
+                memset(defname, 0, sizeof(defname));
+                char activeNameUtf8[256] = {0};
+                if (CFStringGetCString(activeSynthName, activeNameUtf8, sizeof(activeNameUtf8), kCFStringEncodingUTF8)) {
+                    str4cpy(defname, activeNameUtf8);
+                }
+                GraphDef* def = World_GetGraphDef(superCollider->worldHandle(), defname);
+                if (def) {
+                    superCollider->replaceSynth(activeSynthName, currentOutputChannelCount(), 0);
+                    pendingSynthInstantiateChecks = 0;
+                } else {
+                    --pendingSynthInstantiateChecks;
+                }
+            }
+        }
 
         UInt32 inNumBuffers = inBuffer.mNumberBuffers;
         UInt32 outNumBuffers = outBuffer.mNumberBuffers;

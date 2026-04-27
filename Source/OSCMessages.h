@@ -31,6 +31,10 @@ class OSCMessages   {
 			char* synthDef;
 			size_t parameterMessage(small_scpacket *packet,CFStringRef name, float value);
             size_t createSynthMessage(small_scpacket *packet, CFStringRef name);
+            size_t createEffectSynthMessage(small_scpacket *packet, CFStringRef name, int inBus, int outBus);
+            size_t freeNodeMessage(small_scpacket *packet, int nodeId = kDefaultNodeId);
+            size_t loadSynthDefMessage(small_scpacket *packet, CFStringRef path);
+            size_t loadSynthDefAndCreateEffectMessage(small_scpacket *packet, CFStringRef path, CFStringRef name, int inBus, int outBus);
             small_scpacket sendTickMessage(int64 oscTime, int bus);
 			small_scpacket initTreeMessage();
             small_scpacket quitMessage();

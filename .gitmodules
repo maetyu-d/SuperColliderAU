@@ -1,7 +1,7 @@
 [submodule "supercollider"]
 	path = supercollider
-	url = https://github.com/supercollider/supercollider/
-	branch = develop
+	url = https://github.com/maetyu-d/supercollider.git
+	branch = scardour-build-fixes
 [submodule "CoreAudioUtilityClasses"]
 	path = CoreAudioUtilityClasses
 	url = https://github.com/g-roma/CoreAudioUtilityClasses

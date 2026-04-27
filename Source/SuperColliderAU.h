@@ -53,6 +53,8 @@ const CFStringRef kBeatDivKey =  CFSTR("BeatDiv");
 const CFStringRef kDoNoteOnKey =  CFSTR("DoNoteOn");
 const CFStringRef kNumWireBufsKey =  CFSTR("NumWireBufs");
 const CFStringRef kRtMemorySizeKey =  CFSTR("MemorySize");
+const AudioUnitPropertyID kSuperColliderSynthDefNameProperty = 0x73636678;
+const AudioUnitPropertyID kSuperColliderSynthDefPathProperty = 0x73636679;
 
 const int kDefaultPortNumber = 9989;
 const int kDefaultBlockSize = 64;
@@ -90,6 +92,11 @@ public:
 											AudioUnitScope			inScope,
 											AudioUnitElement 		inElement,
 											void *					outData);
+	virtual ComponentResult		SetProperty(AudioUnitPropertyID     inID,
+											AudioUnitScope          inScope,
+											AudioUnitElement        inElement,
+											const void*             inData,
+											UInt32                  inDataSize);
 
  	virtual	bool				SupportsTail () { return false; }
 
@@ -133,7 +140,14 @@ private:
 	void resetBeats();
 	int64 getOscTime( const AudioTimeStamp & inTimeStamp);
 
-	Boolean doNoteOn;
+    Boolean doNoteOn;
+    CFStringRef activeSynthName;
+    CFStringRef activeSynthDefPath;
+    int pendingSynthInstantiateChecks;
+    int currentInputChannelCount();
+    int currentOutputChannelCount();
+    void applySynthDef(CFStringRef name);
+    void loadSynthDefFile(CFStringRef path);
 
 	typedef struct note{
 		long sampleTime;

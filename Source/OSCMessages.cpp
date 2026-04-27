@@ -80,8 +80,6 @@ size_t OSCMessages::createSynthMessage(small_scpacket *packet, CFStringRef name)
   CFIndex bufLength = CFStringGetMaximumSizeForEncoding(CFStringGetLength(name), kCFStringEncodingUTF8) + 1;
   char* buf = (char*) malloc(bufLength);
 	CFStringGetCString(name, buf, bufLength, kCFStringEncodingUTF8);
-  size_t nameSize = ((strlen(buf)+ 4) >> 2)*4;
-  size_t messageSize = nameSize+16;
 	packet->adds("/s_new");
 	packet->maketags(3);
 	packet->addtag(',');
@@ -90,7 +88,80 @@ size_t OSCMessages::createSynthMessage(small_scpacket *packet, CFStringRef name)
 	packet->addtag('i');
 	packet->addi(kDefaultNodeId);
   free (buf);
-  return messageSize;
+  return packet->size();
+}
+
+size_t OSCMessages::createEffectSynthMessage(small_scpacket *packet, CFStringRef name, int inBus, int outBus){
+	packet->reset();
+	CFIndex bufLength = CFStringGetMaximumSizeForEncoding(CFStringGetLength(name), kCFStringEncodingUTF8) + 1;
+	char* buf = (char*) malloc(bufLength);
+	CFStringGetCString(name, buf, bufLength, kCFStringEncodingUTF8);
+	packet->adds("/s_new");
+	packet->maketags(9);
+	packet->addtag(',');
+	packet->addtag('s');
+	packet->adds(buf);
+	packet->addtag('i');
+	packet->addi(kDefaultNodeId);
+	packet->addtag('i');
+	packet->addi(1);
+	packet->addtag('i');
+	packet->addi(0);
+	packet->addtag('s');
+	packet->adds("in");
+	packet->addtag('i');
+	packet->addi(inBus);
+	packet->addtag('s');
+	packet->adds("out");
+	packet->addtag('i');
+	packet->addi(outBus);
+	free (buf);
+	return packet->size();
+}
+
+size_t OSCMessages::freeNodeMessage(small_scpacket *packet, int nodeId){
+	packet->reset();
+	packet->adds("/n_free");
+	packet->maketags(2);
+	packet->addtag(',');
+	packet->addtag('i');
+	packet->addi(nodeId);
+	return packet->size();
+}
+
+size_t OSCMessages::loadSynthDefMessage(small_scpacket *packet, CFStringRef path){
+	packet->reset();
+	CFIndex bufLength = CFStringGetMaximumSizeForEncoding(CFStringGetLength(path), kCFStringEncodingUTF8) + 1;
+	char* buf = (char*) malloc(bufLength);
+	CFStringGetCString(path, buf, bufLength, kCFStringEncodingUTF8);
+	packet->adds("/d_load");
+	packet->maketags(2);
+	packet->addtag(',');
+	packet->addtag('s');
+	packet->adds(buf);
+	free (buf);
+	return packet->size();
+}
+
+size_t OSCMessages::loadSynthDefAndCreateEffectMessage(small_scpacket *packet, CFStringRef path, CFStringRef name, int inBus, int outBus){
+	packet->reset();
+	CFIndex pathBufLength = CFStringGetMaximumSizeForEncoding(CFStringGetLength(path), kCFStringEncodingUTF8) + 1;
+	char* pathBuf = (char*) malloc(pathBufLength);
+	CFStringGetCString(path, pathBuf, pathBufLength, kCFStringEncodingUTF8);
+
+	small_scpacket completion;
+	createEffectSynthMessage(&completion, name, inBus, outBus);
+
+	packet->adds("/d_load");
+	packet->maketags(3);
+	packet->addtag(',');
+	packet->addtag('s');
+	packet->adds(pathBuf);
+	packet->addtag('b');
+	packet->addb((uint8*)completion.data(), completion.size());
+
+	free(pathBuf);
+	return packet->size();
 }
 
 small_scpacket OSCMessages::noteMessage(int64 oscTime, int note, int velocity){
